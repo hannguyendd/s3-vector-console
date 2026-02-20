@@ -32,11 +32,26 @@
         tr:hover td { background: #f7fafc; }
         .metadata { font-family: monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; max-width: 600px; }
         .empty { text-align: center; padding: 2rem; color: #999; }
+        .tabs { display: flex; gap: 0; margin-bottom: 1.5rem; border-bottom: 2px solid #e2e8f0; }
+        .tab { padding: 0.6rem 1.5rem; cursor: pointer; font-weight: 600; font-size: 0.95rem; color: #666; border-bottom: 2px solid transparent; margin-bottom: -2px; transition: color 0.15s, border-color 0.15s; }
+        .tab:hover { color: #3182ce; }
+        .tab.active { color: #3182ce; border-bottom-color: #3182ce; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .preview-area { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 1.5rem; }
+        .preview-area .controls { margin-bottom: 1rem; }
+        .preview-output { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; max-height: 600px; overflow-y: auto; min-height: 100px; }
     </style>
 </head>
 <body>
     <h1>S3 Vector Console</h1>
 
+    <div class="tabs">
+        <div class="tab active" onclick="switchTab('query')">Query</div>
+        <div class="tab" onclick="switchTab('preview')">Preview</div>
+    </div>
+
+    <div id="tab-query" class="tab-content active">
     <div class="controls">
         <div class="field">
             <label for="bucket">Vector Bucket</label>
@@ -81,6 +96,21 @@
         <tbody id="tbody"></tbody>
     </table>
     <div id="empty" class="empty" style="display:none;">No results found.</div>
+    </div>
+
+    <div id="tab-preview" class="tab-content">
+    <div class="preview-area">
+        <div class="controls">
+            <div class="field">
+                <label for="previewFile">Upload File</label>
+                <input type="file" id="previewFile">
+            </div>
+            <button id="extractBtn" onclick="doExtract()">Extract</button>
+        </div>
+        <div id="previewStatus" class="status"></div>
+        <div id="previewOutput" class="preview-output" style="display:none;"></div>
+    </div>
+    </div>
 
     <script>
         const bucketEl = document.getElementById("bucket");
@@ -182,6 +212,47 @@
             const div = document.createElement("div");
             div.textContent = str;
             return div.innerHTML;
+        }
+
+        function switchTab(tab) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById('tab-' + tab).classList.add('active');
+            document.querySelector(`.tab[onclick="switchTab('${tab}')"]`).classList.add('active');
+        }
+
+        async function doExtract() {
+            const fileInput = document.getElementById('previewFile');
+            const statusEl = document.getElementById('previewStatus');
+            const outputEl = document.getElementById('previewOutput');
+            const btn = document.getElementById('extractBtn');
+
+            if (!fileInput.files.length) {
+                statusEl.innerHTML = '<span class="error">Please select a file.</span>';
+                return;
+            }
+
+            btn.disabled = true;
+            statusEl.textContent = 'Extracting text...';
+            outputEl.style.display = 'none';
+
+            try {
+                const formData = new FormData();
+                formData.append('file', fileInput.files[0]);
+                const res = await fetch('/api/preview', { method: 'POST', body: formData });
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || res.statusText);
+                }
+                const data = await res.json();
+                outputEl.textContent = data.text;
+                outputEl.style.display = 'block';
+                statusEl.textContent = 'Extraction complete.';
+            } catch (e) {
+                statusEl.innerHTML = `<span class="error">Error: ${escapeHtml(e.message)}</span>`;
+            } finally {
+                btn.disabled = false;
+            }
         }
 
         loadBuckets();

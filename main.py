@@ -1,13 +1,15 @@
 import json
+import tempfile
 from functools import lru_cache
 import logging
 from pathlib import Path
 
 import boto3
 import openai
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from markitdown import MarkItDown
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -123,3 +125,17 @@ async def query_vectors(req: QueryRequest):
         )
 
     return {"results": results}
+
+
+@app.post("/api/preview")
+async def preview_document(file: UploadFile):
+    suffix = Path(file.filename).suffix if file.filename else ""
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(await file.read())
+        tmp_path = Path(tmp.name)
+    try:
+        md = MarkItDown()
+        result = md.convert(str(tmp_path))
+        return {"text": result.text_content}
+    finally:
+        tmp_path.unlink(missing_ok=True)
