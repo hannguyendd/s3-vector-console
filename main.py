@@ -9,6 +9,7 @@ import openai
 from fastapi import FastAPI, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from langchain_text_splitters import RecursiveCharacterTextSplitter
 from markitdown import MarkItDown
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -59,6 +60,12 @@ class QueryRequest(BaseModel):
     model_id: str
     text: str
     top_k: int = 10
+
+
+class ChunkRequest(BaseModel):
+    text: str
+    chunk_size: int = 1000
+    chunk_overlap: int = 200
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -139,3 +146,13 @@ async def preview_document(file: UploadFile):
         return {"text": result.text_content}
     finally:
         tmp_path.unlink(missing_ok=True)
+
+
+@app.post("/api/chunks")
+async def chunk_text(req: ChunkRequest):
+    splitter = RecursiveCharacterTextSplitter(
+        chunk_size=req.chunk_size,
+        chunk_overlap=req.chunk_overlap,
+    )
+    chunks = splitter.split_text(req.text)
+    return {"chunks": chunks}

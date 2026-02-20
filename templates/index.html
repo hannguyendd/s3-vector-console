@@ -38,9 +38,22 @@
         .tab.active { color: #3182ce; border-bottom-color: #3182ce; }
         .tab-content { display: none; }
         .tab-content.active { display: block; }
-        .preview-area { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 1.5rem; }
-        .preview-area .controls { margin-bottom: 1rem; }
-        .preview-output { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; max-height: 600px; overflow-y: auto; min-height: 100px; }
+        .card { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 1rem; }
+        .card-title { display: flex; justify-content: space-between; align-items: center; padding: 1rem 1.5rem; font-size: 0.95rem; font-weight: 700; color: #1a202c; }
+        .card-title .badge { font-size: 0.75rem; font-weight: 500; color: #fff; background: #a0aec0; border-radius: 999px; padding: 0.15rem 0.6rem; }
+        .card-title .badge.success { background: #48bb78; }
+        .card-title .collapse-btn { background: none; border: none; color: #999; cursor: pointer; font-size: 1.1rem; padding: 0.2rem 0.5rem; font-weight: 400; }
+        .card-title .collapse-btn:hover { color: #333; background: none; }
+        .card-body { padding: 0 1.5rem 1.5rem; }
+        .card-body.collapsed { display: none; }
+        .card-body .controls { margin-bottom: 1rem; }
+        .preview-output { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; word-break: break-word; max-height: 500px; overflow-y: auto; }
+        .chunk-controls { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; margin-bottom: 1rem; }
+        .chunks-list { display: flex; flex-direction: column; gap: 0.75rem; }
+        .chunk-item { background: #f7fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1rem; }
+        .chunk-item-header { font-size: 0.8rem; font-weight: 600; color: #555; margin-bottom: 0.5rem; display: flex; justify-content: space-between; }
+        .chunk-item-header .char-count { font-weight: 400; color: #999; }
+        .chunk-text { font-family: monospace; font-size: 0.82rem; white-space: pre-wrap; word-break: break-word; }
     </style>
 </head>
 <body>
@@ -99,17 +112,56 @@
     </div>
 
     <div id="tab-preview" class="tab-content">
-    <div class="preview-area">
-        <div class="controls">
-            <div class="field">
-                <label for="previewFile">Upload File</label>
-                <input type="file" id="previewFile">
+        <!-- Card 1: Upload -->
+        <div class="card">
+            <div class="card-title">
+                <span>Upload File</span>
             </div>
-            <button id="extractBtn" onclick="doExtract()">Extract</button>
+            <div class="card-body">
+                <div class="controls">
+                    <div class="field">
+                        <label for="previewFile">File</label>
+                        <input type="file" id="previewFile">
+                    </div>
+                    <button id="extractBtn" onclick="doExtract()">Extract</button>
+                </div>
+                <div id="previewStatus" class="status"></div>
+            </div>
         </div>
-        <div id="previewStatus" class="status"></div>
-        <div id="previewOutput" class="preview-output" style="display:none;"></div>
-    </div>
+
+        <!-- Card 2: Extracted Text (collapsible) -->
+        <div id="extractedCard" class="card" style="display:none;">
+            <div class="card-title">
+                <span>Extracted Text <span id="extractedBadge" class="badge"></span></span>
+                <button class="collapse-btn" onclick="toggleCard('extractedBody', this)">&#9650;</button>
+            </div>
+            <div id="extractedBody" class="card-body">
+                <div id="previewOutput" class="preview-output"></div>
+            </div>
+        </div>
+
+        <!-- Card 3: Chunks (collapsible) -->
+        <div id="chunksCard" class="card" style="display:none;">
+            <div class="card-title">
+                <span>Chunks <span id="chunksBadge" class="badge"></span></span>
+                <button class="collapse-btn" onclick="toggleCard('chunksBody', this)">&#9650;</button>
+            </div>
+            <div id="chunksBody" class="card-body">
+                <div class="chunk-controls">
+                    <div class="field">
+                        <label for="chunkSize">Chunk Size</label>
+                        <input type="number" id="chunkSize" value="1000" min="100" max="10000">
+                    </div>
+                    <div class="field">
+                        <label for="chunkOverlap">Chunk Overlap</label>
+                        <input type="number" id="chunkOverlap" value="200" min="0" max="5000">
+                    </div>
+                    <button id="chunkBtn" onclick="doChunk()">Split into Chunks</button>
+                </div>
+                <div id="chunkStatus" class="status"></div>
+                <div id="chunksContainer" class="chunks-list"></div>
+            </div>
+        </div>
     </div>
 
     <script>
@@ -221,6 +273,12 @@
             document.querySelector(`.tab[onclick="switchTab('${tab}')"]`).classList.add('active');
         }
 
+        function toggleCard(bodyId, btn) {
+            const body = document.getElementById(bodyId);
+            const collapsed = body.classList.toggle('collapsed');
+            btn.innerHTML = collapsed ? '&#9660;' : '&#9650;';
+        }
+
         async function doExtract() {
             const fileInput = document.getElementById('previewFile');
             const statusEl = document.getElementById('previewStatus');
@@ -234,7 +292,8 @@
 
             btn.disabled = true;
             statusEl.textContent = 'Extracting text...';
-            outputEl.style.display = 'none';
+            document.getElementById('extractedCard').style.display = 'none';
+            document.getElementById('chunksCard').style.display = 'none';
 
             try {
                 const formData = new FormData();
@@ -246,8 +305,68 @@
                 }
                 const data = await res.json();
                 outputEl.textContent = data.text;
-                outputEl.style.display = 'block';
+                const charCount = data.text.length;
+                const badge = document.getElementById('extractedBadge');
+                badge.textContent = `${charCount.toLocaleString()} chars`;
+                badge.className = 'badge success';
+                document.getElementById('extractedCard').style.display = 'block';
+                document.getElementById('extractedBody').classList.remove('collapsed');
                 statusEl.textContent = 'Extraction complete.';
+                document.getElementById('chunksCard').style.display = 'block';
+                document.getElementById('chunksContainer').innerHTML = '';
+                document.getElementById('chunkStatus').textContent = '';
+                document.getElementById('chunksBadge').textContent = '';
+            } catch (e) {
+                statusEl.innerHTML = `<span class="error">Error: ${escapeHtml(e.message)}</span>`;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function doChunk() {
+            const text = document.getElementById('previewOutput').textContent;
+            const chunkSize = parseInt(document.getElementById('chunkSize').value) || 1000;
+            const chunkOverlap = parseInt(document.getElementById('chunkOverlap').value) || 200;
+            const statusEl = document.getElementById('chunkStatus');
+            const container = document.getElementById('chunksContainer');
+            const btn = document.getElementById('chunkBtn');
+
+            if (!text) {
+                statusEl.innerHTML = '<span class="error">No extracted text to chunk.</span>';
+                return;
+            }
+
+            btn.disabled = true;
+            statusEl.textContent = 'Splitting into chunks...';
+            container.innerHTML = '';
+
+            try {
+                const res = await fetch('/api/chunks', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({ text, chunk_size: chunkSize, chunk_overlap: chunkOverlap }),
+                });
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || res.statusText);
+                }
+                const data = await res.json();
+                const badge = document.getElementById('chunksBadge');
+                badge.textContent = `${data.chunks.length} chunks`;
+                badge.className = 'badge success';
+                data.chunks.forEach((chunk, i) => {
+                    const item = document.createElement('div');
+                    item.className = 'chunk-item';
+                    item.innerHTML = `
+                        <div class="chunk-item-header">
+                            <span>Chunk ${i + 1} of ${data.chunks.length}</span>
+                            <span class="char-count">${chunk.length} chars</span>
+                        </div>
+                        <div class="chunk-text">${escapeHtml(chunk)}</div>
+                    `;
+                    container.appendChild(item);
+                });
+                statusEl.textContent = '';
             } catch (e) {
                 statusEl.innerHTML = `<span class="error">Error: ${escapeHtml(e.message)}</span>`;
             } finally {
