@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>S3 Vector Console</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f7fa; color: #333; padding: 2rem; }
+        h1 { margin-bottom: 1.5rem; color: #1a202c; }
+        .controls { display: flex; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.5rem; align-items: flex-end; }
+        .field { display: flex; flex-direction: column; gap: 0.3rem; }
+        .field label { font-size: 0.85rem; font-weight: 600; color: #555; }
+        select, input[type="text"], input[type="number"] {
+            padding: 0.5rem 0.75rem; border: 1px solid #cbd5e0; border-radius: 6px;
+            font-size: 0.95rem; background: #fff; min-width: 180px;
+        }
+        input[type="text"] { min-width: 300px; }
+        input[type="number"] { min-width: 80px; width: 80px; }
+        button {
+            padding: 0.5rem 1.25rem; background: #3182ce; color: #fff; border: none;
+            border-radius: 6px; font-size: 0.95rem; cursor: pointer; font-weight: 600;
+            height: fit-content;
+        }
+        button:hover { background: #2b6cb0; }
+        button:disabled { background: #a0aec0; cursor: not-allowed; }
+        .status { margin-bottom: 1rem; font-size: 0.9rem; color: #666; }
+        .error { color: #e53e3e; }
+        table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        th { background: #edf2f7; text-align: left; padding: 0.75rem 1rem; font-size: 0.85rem; color: #555; text-transform: uppercase; letter-spacing: 0.05em; }
+        td { padding: 0.75rem 1rem; border-top: 1px solid #e2e8f0; font-size: 0.9rem; vertical-align: top; }
+        tr:hover td { background: #f7fafc; }
+        .metadata { font-family: monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; max-width: 600px; }
+        .empty { text-align: center; padding: 2rem; color: #999; }
+    </style>
+</head>
+<body>
+    <h1>S3 Vector Console</h1>
+
+    <div class="controls">
+        <div class="field">
+            <label for="bucket">Vector Bucket</label>
+            <select id="bucket"><option value="">Loading...</option></select>
+        </div>
+        <div class="field">
+            <label for="index">Vector Index</label>
+            <select id="index"><option value="">Select a bucket first</option></select>
+        </div>
+        <div class="field">
+            <label for="model">Embedding Model</label>
+            <select id="model">
+                <optgroup label="AWS Bedrock">
+                    <option value="amazon.titan-embed-text-v2:0">Titan Text Embed v2</option>
+                    <option value="cohere.embed-english-v3">Cohere Embed English v3</option>
+                    <option value="cohere.embed-multilingual-v3">Cohere Embed Multilingual v3</option>
+                </optgroup>
+                <optgroup label="OpenAI">
+                    <option value="openai:text-embedding-3-small">text-embedding-3-small (1536d)</option>
+                    <option value="openai:text-embedding-3-large">text-embedding-3-large (3072d)</option>
+                    <option value="openai:text-embedding-ada-002">text-embedding-ada-002 (1536d)</option>
+                </optgroup>
+            </select>
+        </div>
+        <div class="field">
+            <label for="query">Search Query</label>
+            <input type="text" id="query" placeholder="Enter search text...">
+        </div>
+        <div class="field">
+            <label for="topk">Top K</label>
+            <input type="number" id="topk" value="10" min="1" max="100">
+        </div>
+        <button id="searchBtn" onclick="doSearch()">Search</button>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <table id="results" style="display:none;">
+        <thead>
+            <tr><th>Key</th><th>Distance</th><th>Metadata</th></tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+    </table>
+    <div id="empty" class="empty" style="display:none;">No results found.</div>
+
+    <script>
+        const bucketEl = document.getElementById("bucket");
+        const indexEl = document.getElementById("index");
+        const statusEl = document.getElementById("status");
+
+        async function loadBuckets() {
+            try {
+                const res = await fetch("/api/buckets");
+                const data = await res.json();
+                bucketEl.innerHTML = '<option value="">-- Select bucket --</option>';
+                data.buckets.forEach(b => {
+                    bucketEl.innerHTML += `<option value="${b}">${b}</option>`;
+                });
+            } catch (e) {
+                bucketEl.innerHTML = '<option value="">Error loading buckets</option>';
+                statusEl.innerHTML = `<span class="error">Failed to load buckets: ${e.message}</span>`;
+            }
+        }
+
+        bucketEl.addEventListener("change", async () => {
+            const bucket = bucketEl.value;
+            if (!bucket) {
+                indexEl.innerHTML = '<option value="">Select a bucket first</option>';
+                return;
+            }
+            indexEl.innerHTML = '<option value="">Loading...</option>';
+            try {
+                const res = await fetch(`/api/indexes?bucket=${encodeURIComponent(bucket)}`);
+                const data = await res.json();
+                indexEl.innerHTML = '<option value="">-- Select index --</option>';
+                data.indexes.forEach(i => {
+                    indexEl.innerHTML += `<option value="${i}">${i}</option>`;
+                });
+            } catch (e) {
+                indexEl.innerHTML = '<option value="">Error loading indexes</option>';
+                statusEl.innerHTML = `<span class="error">Failed to load indexes: ${e.message}</span>`;
+            }
+        });
+
+        async function doSearch() {
+            const bucket = bucketEl.value;
+            const index = indexEl.value;
+            const model_id = document.getElementById("model").value;
+            const text = document.getElementById("query").value.trim();
+            const top_k = parseInt(document.getElementById("topk").value) || 10;
+
+            if (!bucket || !index || !text) {
+                statusEl.innerHTML = '<span class="error">Please select a bucket, index, and enter a query.</span>';
+                return;
+            }
+
+            const btn = document.getElementById("searchBtn");
+            btn.disabled = true;
+            statusEl.textContent = "Searching...";
+            document.getElementById("results").style.display = "none";
+            document.getElementById("empty").style.display = "none";
+
+            try {
+                const res = await fetch("/api/query", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json"},
+                    body: JSON.stringify({ bucket, index, model_id, text, top_k }),
+                });
+
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || res.statusText);
+                }
+
+                const data = await res.json();
+                const tbody = document.getElementById("tbody");
+                tbody.innerHTML = "";
+
+                if (data.results.length === 0) {
+                    document.getElementById("empty").style.display = "block";
+                    statusEl.textContent = "Query complete — no results.";
+                } else {
+                    data.results.forEach(r => {
+                        const tr = document.createElement("tr");
+                        tr.innerHTML = `
+                            <td>${escapeHtml(r.key)}</td>
+                            <td>${r.distance}</td>
+                            <td class="metadata">${escapeHtml(JSON.stringify(r.metadata, null, 2))}</td>
+                        `;
+                        tbody.appendChild(tr);
+                    });
+                    document.getElementById("results").style.display = "table";
+                    statusEl.textContent = `Found ${data.results.length} result(s).`;
+                }
+            } catch (e) {
+                statusEl.innerHTML = `<span class="error">Error: ${escapeHtml(e.message)}</span>`;
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function escapeHtml(str) {
+            const div = document.createElement("div");
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        loadBuckets();
+    </script>
+</body>
+</html>
